@@ -1,0 +1,185 @@
+// Prisma schema for the Credit Counseling App
+// Mirrors the relational design we worked through: Counselor -> Clients -> Debts,
+// plus coupled Sessions <-> ActionPlans, with ActionPlan version history via
+// supersedesPlanId.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  // SQLite for fast local setup with zero server install.
+  // Swap to "postgresql" or "sqlserver" later if you ever deploy live.
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// NOTE: SQLite has no native enum type, so Prisma can't use `enum` here.
+// These are stored as plain strings; the allowed values below are enforced
+// in application code (e.g. a small constants file or validation layer)
+// rather than by the database itself.
+//
+// ClientStatus:    "Active" | "OnHold" | "Completed" | "Dropped"
+// DebtType:        "CreditCard" | "MedicalBill" | "PersonalLoan" | "StudentLoan" | "Other"
+// PayoffStrategy:  "Snowball" | "Avalanche"
+
+model Counselor {
+  id           Int       @id @default(autoincrement())
+  firstName    String
+  lastName     String
+  email        String    @unique
+  passwordHash String
+  createdAt    DateTime  @default(now())
+
+  clients  Client[]
+  sessions Session[]
+}
+
+model Client {
+  id              Int      @id @default(autoincrement())
+  counselorId     Int
+  counselor       Counselor @relation(fields: [counselorId], references: [id], onDelete: Restrict)
+
+  firstName       String
+  lastName        String
+  email           String?
+  phone           String?
+  monthlyIncome   Float
+  monthlyExpenses Float
+  status          String @default("Active")
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  debts       Debt[]
+  sessions    Session[]
+  actionPlans ActionPlan[]
+}
+
+model Creditor {
+  id       Int     @id @default(autoincrement())
+  name     String
+  category String  @default("Other") // reuses the same category vocabulary as DebtType
+  phone    String?
+  website  String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  debts Debt[]
+
+  // Not unique: in principle two distinct real-world creditors could share
+  // an identical display name. The app's "find or create" logic on creditor
+  // entry handles deduplication at the application layer rather than the
+  // database enforcing it, so a counselor can still create a second entry
+  // if they genuinely mean a different creditor.
+  @@index([name])
+}
+
+model Debt {
+  id             Int      @id @default(autoincrement())
+  clientId       Int
+  client         Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  creditorId     Int
+  creditor       Creditor @relation(fields: [creditorId], references: [id], onDelete: Restrict)
+
+  debtType       String   @default("Other")
+  balance        Float
+  interestRate   Float    // APR as a percentage, e.g. 22.99
+  minimumPayment Float
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  actionPlanSteps ActionPlanStep[]
+  payments        Payment[]
+}
+
+model Session {
+  id          Int      @id @default(autoincrement())
+  clientId    Int
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  counselorId Int
+  counselor   Counselor @relation(fields: [counselorId], references: [id], onDelete: Restrict)
+
+  // If this session produced or revised a plan, this points to it.
+  // Nullable: a check-in session might not result in a new plan.
+  resultingActionPlanId Int?        @unique
+  resultingActionPlan   ActionPlan? @relation("SessionResultingPlan", fields: [resultingActionPlanId], references: [id], onDelete: Restrict)
+
+  sessionDate     DateTime @default(now())
+  notes           String?
+  goalsDiscussed  String?
+  followUpNeeded  Boolean  @default(false)
+  followUpDate    DateTime?
+
+  createdAt DateTime @default(now())
+
+  // Inverse side of ActionPlan.createdFromSession
+  createdPlans ActionPlan[] @relation("PlanCreatedFromSession")
+}
+
+model ActionPlan {
+  id       Int    @id @default(autoincrement())
+  clientId Int
+  client   Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  // The session that produced this plan.
+  createdFromSessionId Int?
+  createdFromSession   Session? @relation("PlanCreatedFromSession", fields: [createdFromSessionId], references: [id], onDelete: Restrict)
+
+  // The plan this one replaced, if any. Walking this chain backward from the
+  // active plan reconstructs full version history.
+  supersedesPlanId Int?        @unique
+  supersedesPlan   ActionPlan? @relation("PlanHistory", fields: [supersedesPlanId], references: [id], onDelete: Restrict)
+  supersededBy     ActionPlan? @relation("PlanHistory")
+
+  strategy             String @default("Snowball")
+  totalDebtAtCreation   Float
+  projectedPayoffDate   DateTime
+  totalInterestPaid     Float
+  monthlyPaymentBudget  Float
+  isActive              Boolean  @default(true)
+
+  createdAt DateTime @default(now())
+
+  steps ActionPlanStep[]
+
+  // Inverse side of Session.resultingActionPlan
+  resultingForSession Session? @relation("SessionResultingPlan")
+
+  @@index([clientId, isActive])
+}
+
+model ActionPlanStep {
+  id           Int        @id @default(autoincrement())
+  actionPlanId Int
+  actionPlan   ActionPlan @relation(fields: [actionPlanId], references: [id], onDelete: Cascade)
+
+  debtId Int
+  debt   Debt @relation(fields: [debtId], references: [id], onDelete: Restrict)
+
+  payoffOrder          Int
+  projectedPayoffMonth Int
+}
+
+model Payment {
+  id        Int      @id @default(autoincrement())
+  debtId    Int
+  debt      Debt     @relation(fields: [debtId], references: [id], onDelete: Cascade)
+
+  amount         Float    // amount paid
+  balanceAfter   Float    // debt balance after this payment — snapshot for charting
+  paymentDate    DateTime @default(now())
+  note           String?
+
+  // Stripe fields — null for manually recorded payments
+  stripePaymentIntentId String?  @unique
+  stripeStatus          String?  // "succeeded", "processing", "requires_payment_method", etc.
+
+  createdAt DateTime @default(now())
+
+  @@index([debtId])
+}
