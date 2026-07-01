@@ -6,6 +6,10 @@ dist/
 build/
 *.tsbuildinfo
 
+# Vite dev cache
+.vite/
+**/.vite/
+
 # Environment / secrets
 .env
 .env.*
