@@ -52,13 +52,71 @@ export async function apiRegister(
   return handleResponse<AuthPayload>(res);
 }
 
-export async function apiLogin(email: string, password: string): Promise<AuthPayload> {
+// Login can complete in one step, or — when the account has 2FA enabled —
+// come back asking for a second factor. The caller inspects `twoFactorRequired`.
+export type LoginResult = AuthPayload | { twoFactorRequired: true };
+
+export async function apiLogin(
+  email: string,
+  password: string,
+  totpToken?: string
+): Promise<LoginResult> {
   const res = await fetch("/api/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ email, password, ...(totpToken ? { totpToken } : {}) }),
   });
-  return handleResponse<AuthPayload>(res);
+  return handleResponse<LoginResult>(res);
+}
+
+// --- Two-factor authentication ---
+
+export interface TwoFactorStatus {
+  enabled: boolean;
+  unusedBackupCodeCount: number;
+}
+
+export async function api2faStatus(): Promise<TwoFactorStatus> {
+  const res = await apiFetch("/api/auth/2fa/status");
+  return handleResponse<TwoFactorStatus>(res);
+}
+
+export interface TwoFactorSetup {
+  secret: string;
+  otpauthUrl: string;
+  qrDataUrl: string;
+}
+
+export async function api2faSetup(): Promise<TwoFactorSetup> {
+  const res = await apiFetch("/api/auth/2fa/setup", { method: "POST" });
+  return handleResponse<TwoFactorSetup>(res);
+}
+
+export async function api2faEnable(token: string): Promise<{ enabled: true; backupCodes: string[] }> {
+  const res = await apiFetch("/api/auth/2fa/enable", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token }),
+  });
+  return handleResponse(res);
+}
+
+export async function api2faDisable(password: string): Promise<{ enabled: false }> {
+  const res = await apiFetch("/api/auth/2fa/disable", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password }),
+  });
+  return handleResponse(res);
+}
+
+export async function api2faRegenerateBackupCodes(password: string): Promise<{ backupCodes: string[] }> {
+  const res = await apiFetch("/api/auth/2fa/backup-codes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password }),
+  });
+  return handleResponse(res);
 }
 
 export async function apiUpdateProfile(
