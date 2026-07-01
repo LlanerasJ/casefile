@@ -1535,3 +1535,77 @@
   background: #ece9e3;
   color: var(--color-gray);
 }
+
+/* ---- Two-factor authentication ---- */
+.twofa-enroll__steps {
+  margin: 0 0 1rem;
+  padding-left: 1.2rem;
+  color: var(--color-ink-muted);
+  font-size: 0.9rem;
+  line-height: 1.6;
+}
+
+.twofa-enroll__body {
+  display: flex;
+  gap: 1.25rem;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+
+.twofa-enroll__qr {
+  width: 168px;
+  height: 168px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  padding: 6px;
+}
+
+.twofa-enroll__manual {
+  max-width: 260px;
+}
+
+.twofa-enroll__secret {
+  display: inline-block;
+  margin-top: 0.4rem;
+  padding: 0.35rem 0.55rem;
+  background: var(--color-paper);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: 0.9rem;
+  letter-spacing: 0.06em;
+  word-break: break-all;
+}
+
+.twofa-manage__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  align-items: flex-start;
+}
+
+.twofa-passform {
+  width: 100%;
+  max-width: 340px;
+}
+
+.twofa-backup__grid {
+  list-style: none;
+  margin: 0.5rem 0 1rem;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  max-width: 380px;
+}
+
+.twofa-backup__code {
+  padding: 0.4rem 0.6rem;
+  background: var(--color-paper);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  text-align: center;
+  font-size: 0.95rem;
+  letter-spacing: 0.04em;
+}

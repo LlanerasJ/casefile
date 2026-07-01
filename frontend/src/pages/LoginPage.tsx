@@ -15,9 +15,15 @@ export default function LoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Second-factor step: shown after a correct password when the account has 2FA.
+  const [awaiting2fa, setAwaiting2fa] = useState(false);
+  const [totpCode, setTotpCode] = useState("");
+
   function switchMode(m: Mode) {
     setMode(m);
     setError(null);
+    setAwaiting2fa(false);
+    setTotpCode("");
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -31,17 +37,48 @@ export default function LoginPage() {
 
     setSubmitting(true);
     try {
-      const result =
-        mode === "login"
-          ? await apiLogin(email, password)
-          : await apiRegister(firstName, lastName, email, password);
+      if (mode === "register") {
+        const result = await apiRegister(firstName, lastName, email, password);
+        login(result.token, result.counselor);
+        return;
+      }
 
-      login(result.token, result.counselor);
+      const result = await apiLogin(email, password);
+      if ("twoFactorRequired" in result) {
+        setAwaiting2fa(true); // prompt for the 6-digit code / backup code
+      } else {
+        login(result.token, result.counselor);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSubmitting(false);
     }
+  }
+
+  async function handle2faSubmit(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setSubmitting(true);
+    try {
+      const result = await apiLogin(email, password, totpCode.trim());
+      if ("twoFactorRequired" in result) {
+        setError("That code isn't valid. Try again.");
+      } else {
+        login(result.token, result.counselor);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  function cancel2fa() {
+    setAwaiting2fa(false);
+    setTotpCode("");
+    setPassword("");
+    setError(null);
   }
 
   return (
@@ -53,6 +90,34 @@ export default function LoginPage() {
           <p className="login-card__subtitle">Credit Counseling Workspace</p>
         </div>
 
+        {awaiting2fa ? (
+          <form className="form" onSubmit={handle2faSubmit}>
+            <p className="settings-section__desc" style={{ marginBottom: "1rem" }}>
+              Enter the 6-digit code from your authenticator app. You can also use one
+              of your backup codes.
+            </p>
+            <label className="form-field">
+              <span className="form-field__label">Authentication code</span>
+              <input
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value)}
+                required
+                autoFocus
+                autoComplete="one-time-code"
+                inputMode="text"
+                placeholder="123456"
+              />
+            </label>
+            {error && <p className="form-error">{error}</p>}
+            <button type="submit" className="btn btn--primary" disabled={submitting} style={{ marginTop: "0.5rem" }}>
+              {submitting ? "Verifying…" : "Verify"}
+            </button>
+            <button type="button" className="btn btn--ghost" onClick={cancel2fa} style={{ marginTop: "0.5rem" }}>
+              Back
+            </button>
+          </form>
+        ) : (
+        <>
         <div className="strategy-tabs" role="tablist" style={{ marginBottom: "1.5rem" }}>
           <button
             role="tab"
@@ -139,6 +204,8 @@ export default function LoginPage() {
               : mode === "login" ? "Sign in" : "Create account"}
           </button>
         </form>
+        </>
+        )}
       </div>
     </div>
   );

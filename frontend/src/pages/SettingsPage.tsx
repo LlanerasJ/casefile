@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useAuth } from "../context/AuthContext";
 import { apiUpdateProfile, apiChangePassword } from "../api";
+import TwoFactorSettings from "../components/TwoFactorSettings";
 import {
   loadPrefs, savePrefs, applyTheme,
   type AppPreferences, DEFAULT_PREFS,
@@ -139,6 +140,9 @@ export default function SettingsPage() {
             </div>
           </form>
         </section>
+
+        {/* ---- Two-factor authentication ---- */}
+        <TwoFactorSettings />
 
         {/* ---- App preferences ---- */}
         <section className="settings-section">

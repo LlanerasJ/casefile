@@ -31,8 +31,31 @@ model Counselor {
   passwordHash String
   createdAt    DateTime  @default(now())
 
-  clients  Client[]
-  sessions Session[]
+  // Two-factor authentication (TOTP). `totpSecret` holds the base32 secret.
+  // It's set during enrollment while `totpEnabled` is still false (pending
+  // confirmation), then `totpEnabled` flips true once the user verifies a code.
+  // Login only requires a second factor when `totpEnabled` is true.
+  totpSecret   String?
+  totpEnabled  Boolean   @default(false)
+
+  clients     Client[]
+  sessions    Session[]
+  backupCodes BackupCode[]
+}
+
+// One-time recovery codes for 2FA, used if the authenticator device is lost.
+// Codes are stored as bcrypt hashes (never plaintext); `usedAt` is set the
+// first time a code is redeemed so it can't be reused.
+model BackupCode {
+  id          Int       @id @default(autoincrement())
+  counselorId Int
+  counselor   Counselor @relation(fields: [counselorId], references: [id], onDelete: Cascade)
+
+  codeHash    String
+  usedAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([counselorId])
 }
 
 model Client {

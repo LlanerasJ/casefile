@@ -3,10 +3,43 @@ import bcrypt from "bcrypt";
 import { prisma } from "../prismaClient";
 import { requireString, ValidationError } from "../lib/validation";
 import { signToken, requireAuth } from "../middleware/auth";
+import {
+  generateTotpSecret,
+  buildTotpEnrollment,
+  verifyTotp,
+  looksLikeTotp,
+  generateBackupCodes,
+  normalizeBackupCode,
+} from "../lib/totp";
 
 export const authRouter = Router();
 
 const BCRYPT_ROUNDS = 12; // high enough to be secure, low enough not to block the event loop
+
+/**
+ * Verify a submitted second factor for a counselor with 2FA enabled.
+ * Accepts either a 6-digit TOTP code or a one-time backup code. Backup codes
+ * are single-use: the first successful match is marked used so it can't be
+ * replayed. Returns true if the factor is valid.
+ */
+async function verifySecondFactor(counselorId: number, secret: string, submitted: string): Promise<boolean> {
+  if (looksLikeTotp(submitted)) {
+    return verifyTotp(submitted, secret);
+  }
+
+  // Otherwise treat it as a backup code: compare against each unused hash.
+  const normalized = normalizeBackupCode(submitted);
+  const codes = await prisma.backupCode.findMany({
+    where: { counselorId, usedAt: null },
+  });
+  for (const code of codes) {
+    if (await bcrypt.compare(normalized, code.codeHash)) {
+      await prisma.backupCode.update({ where: { id: code.id }, data: { usedAt: new Date() } });
+      return true;
+    }
+  }
+  return false;
+}
 
 // POST /api/auth/register — create a new counselor account.
 // In a real multi-tenant deployment you'd probably want invite codes or
@@ -75,6 +108,20 @@ authRouter.post("/auth/login", async (req, res) => {
 
     if (!counselor || !valid) {
       return res.status(401).json({ error: "Incorrect email or password." });
+    }
+
+    // Second factor gate. Only enforced when the account has 2FA enabled and a
+    // secret on file. If no code was supplied, tell the client to prompt for one
+    // (200, no token issued). If a code was supplied, it must be valid.
+    if (counselor.totpEnabled && counselor.totpSecret) {
+      const submitted = typeof body.totpToken === "string" ? body.totpToken : "";
+      if (!submitted) {
+        return res.json({ twoFactorRequired: true });
+      }
+      const ok = await verifySecondFactor(counselor.id, counselor.totpSecret, submitted);
+      if (!ok) {
+        return res.status(401).json({ twoFactorRequired: true, error: "Invalid authentication code." });
+      }
     }
 
     const token = signToken({
@@ -180,6 +227,154 @@ authRouter.put("/auth/password", requireAuth, async (req, res) => {
     });
 
     res.json({ message: "Password updated successfully." });
+  } catch (err) {
+    if (err instanceof ValidationError) {
+      return res.status(400).json({ error: err.message });
+    }
+    res.status(500).json({ error: String(err) });
+  }
+});
+
+// ---- Two-factor authentication (TOTP) ----
+
+// GET /api/auth/2fa/status — whether 2FA is on, and how many backup codes remain.
+authRouter.get("/auth/2fa/status", requireAuth, async (req, res) => {
+  try {
+    const counselor = await prisma.counselor.findUnique({ where: { id: req.counselor!.id } });
+    if (!counselor) return res.status(404).json({ error: "Counselor not found." });
+
+    const unusedBackupCodeCount = counselor.totpEnabled
+      ? await prisma.backupCode.count({ where: { counselorId: counselor.id, usedAt: null } })
+      : 0;
+
+    res.json({ enabled: counselor.totpEnabled, unusedBackupCodeCount });
+  } catch (err) {
+    res.status(500).json({ error: String(err) });
+  }
+});
+
+// POST /api/auth/2fa/setup — begin enrollment. Generates a secret (stored as
+// pending: totpEnabled stays false) and returns the QR code to scan. Calling
+// this again before enabling simply rotates the pending secret.
+authRouter.post("/auth/2fa/setup", requireAuth, async (req, res) => {
+  try {
+    const counselor = await prisma.counselor.findUnique({ where: { id: req.counselor!.id } });
+    if (!counselor) return res.status(404).json({ error: "Counselor not found." });
+    if (counselor.totpEnabled) {
+      return res.status(400).json({ error: "Two-factor authentication is already enabled." });
+    }
+
+    const secret = generateTotpSecret();
+    await prisma.counselor.update({
+      where: { id: counselor.id },
+      data: { totpSecret: secret, totpEnabled: false },
+    });
+
+    const { otpauthUrl, qrDataUrl } = await buildTotpEnrollment(counselor.email, secret);
+    res.json({ secret, otpauthUrl, qrDataUrl });
+  } catch (err) {
+    res.status(500).json({ error: String(err) });
+  }
+});
+
+// POST /api/auth/2fa/enable — confirm enrollment with a code from the app.
+// On success, enables 2FA and returns one-time backup codes (shown once).
+authRouter.post("/auth/2fa/enable", requireAuth, async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const token = requireString(body.token, "token");
+
+    const counselor = await prisma.counselor.findUnique({ where: { id: req.counselor!.id } });
+    if (!counselor) return res.status(404).json({ error: "Counselor not found." });
+    if (counselor.totpEnabled) {
+      return res.status(400).json({ error: "Two-factor authentication is already enabled." });
+    }
+    if (!counselor.totpSecret) {
+      return res.status(400).json({ error: "Start setup first — no pending secret to confirm." });
+    }
+    if (!verifyTotp(token, counselor.totpSecret)) {
+      return res.status(400).json({ error: "That code isn't valid. Check your authenticator app and try again." });
+    }
+
+    const { plaintext, hashes } = await generateBackupCodes();
+
+    // Enable 2FA and replace any existing backup codes with the fresh set.
+    await prisma.$transaction([
+      prisma.counselor.update({ where: { id: counselor.id }, data: { totpEnabled: true } }),
+      prisma.backupCode.deleteMany({ where: { counselorId: counselor.id } }),
+      prisma.backupCode.createMany({
+        data: hashes.map((codeHash) => ({ counselorId: counselor.id, codeHash })),
+      }),
+    ]);
+
+    res.json({ enabled: true, backupCodes: plaintext });
+  } catch (err) {
+    if (err instanceof ValidationError) {
+      return res.status(400).json({ error: err.message });
+    }
+    res.status(500).json({ error: String(err) });
+  }
+});
+
+// POST /api/auth/2fa/disable — turn 2FA off. Requires the account password as
+// re-authentication so a walk-up attacker on an open session can't disable it.
+authRouter.post("/auth/2fa/disable", requireAuth, async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const password = requireString(body.password, "password");
+
+    const counselor = await prisma.counselor.findUnique({ where: { id: req.counselor!.id } });
+    if (!counselor) return res.status(404).json({ error: "Counselor not found." });
+
+    const valid = await bcrypt.compare(password, counselor.passwordHash);
+    if (!valid) {
+      return res.status(401).json({ error: "Password is incorrect." });
+    }
+
+    await prisma.$transaction([
+      prisma.counselor.update({
+        where: { id: counselor.id },
+        data: { totpEnabled: false, totpSecret: null },
+      }),
+      prisma.backupCode.deleteMany({ where: { counselorId: counselor.id } }),
+    ]);
+
+    res.json({ enabled: false });
+  } catch (err) {
+    if (err instanceof ValidationError) {
+      return res.status(400).json({ error: err.message });
+    }
+    res.status(500).json({ error: String(err) });
+  }
+});
+
+// POST /api/auth/2fa/backup-codes — regenerate backup codes (invalidates old
+// ones). Requires the password as re-authentication. Returns the new codes once.
+authRouter.post("/auth/2fa/backup-codes", requireAuth, async (req, res) => {
+  try {
+    const body = req.body ?? {};
+    const password = requireString(body.password, "password");
+
+    const counselor = await prisma.counselor.findUnique({ where: { id: req.counselor!.id } });
+    if (!counselor) return res.status(404).json({ error: "Counselor not found." });
+    if (!counselor.totpEnabled) {
+      return res.status(400).json({ error: "Enable two-factor authentication first." });
+    }
+
+    const valid = await bcrypt.compare(password, counselor.passwordHash);
+    if (!valid) {
+      return res.status(401).json({ error: "Password is incorrect." });
+    }
+
+    const { plaintext, hashes } = await generateBackupCodes();
+    await prisma.$transaction([
+      prisma.backupCode.deleteMany({ where: { counselorId: counselor.id } }),
+      prisma.backupCode.createMany({
+        data: hashes.map((codeHash) => ({ counselorId: counselor.id, codeHash })),
+      }),
+    ]);
+
+    res.json({ backupCodes: plaintext });
   } catch (err) {
     if (err instanceof ValidationError) {
       return res.status(400).json({ error: err.message });
