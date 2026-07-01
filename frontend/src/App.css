@@ -1054,7 +1054,9 @@
 /* ---- Global search ---- */
 .global-search {
   position: relative;
-  margin-left: auto;
+  /* Sit next to the branding on the left; .app-nav's margin-left:auto pushes
+     the nav + user group to the right, leaving search on one side. */
+  margin-left: 1rem;
   margin-right: 0.75rem;
   align-self: center;
 }

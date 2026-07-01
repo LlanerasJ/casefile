@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import type { Client } from "../types";
 import { fetchClients, createClient, type ClientInput } from "../api";
 import ClientList from "../components/ClientList";
@@ -12,6 +13,18 @@ export default function CaseworkPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showAddClient, setShowAddClient] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // When the global search sends us here with ?client=<id>, open that client.
+  // We clear the param afterward so the URL stays clean and re-selecting the
+  // same client from search (null -> id) still re-triggers this effect.
+  const clientParam = searchParams.get("client");
+  useEffect(() => {
+    if (clientParam === null) return;
+    const id = Number(clientParam);
+    if (!Number.isNaN(id)) setSelectedClientId(id);
+    setSearchParams({}, { replace: true });
+  }, [clientParam, setSearchParams]);
 
   const loadClients = useCallback(
     async (preferredSelectionId?: number) => {
@@ -68,8 +81,8 @@ export default function CaseworkPage() {
         {selectedClient ? (
           <ClientDetail
             client={selectedClient}
-            onRefresh={() => loadClients(selectedClient.id)}
-            onClientDeleted={() => loadClients()}
+            onRefresh={() => { loadClients(selectedClient.id); }}
+            onClientDeleted={() => { loadClients(); }}
           />
         ) : (
           !loading && (
