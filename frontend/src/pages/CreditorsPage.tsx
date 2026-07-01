@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import type { Creditor, CreditorStats } from "../types";
 import { fetchCreditors, fetchCreditorStats } from "../api";
 
@@ -21,17 +22,29 @@ export default function CreditorsPage() {
   const [listLoading, setListLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
 
   // Load creditor list on mount
   useEffect(() => {
     fetchCreditors()
       .then((data) => {
         setCreditors(data);
-        if (data.length > 0) setSelectedId(data[0].id);
+        // Default to the first creditor, but don't clobber a selection that a
+        // ?creditor=<id> deep-link (from global search) already set.
+        setSelectedId((prev) => prev ?? (data.length > 0 ? data[0].id : null));
       })
       .catch((err) => setError(err.message))
       .finally(() => setListLoading(false));
   }, []);
+
+  // When global search sends us here with ?creditor=<id>, select that creditor.
+  const creditorParam = searchParams.get("creditor");
+  useEffect(() => {
+    if (creditorParam === null) return;
+    const id = Number(creditorParam);
+    if (!Number.isNaN(id)) setSelectedId(id);
+    setSearchParams({}, { replace: true });
+  }, [creditorParam, setSearchParams]);
 
   // Load stats when selection changes
   useEffect(() => {

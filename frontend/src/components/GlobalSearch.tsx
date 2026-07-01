@@ -87,28 +87,28 @@ export default function GlobalSearch() {
       key: `client-${c.id}`,
       label: `${c.firstName} ${c.lastName}`,
       sublabel: `Client · ${c.status}${c.email ? ` · ${c.email}` : ""}`,
-      onNavigate: () => { navigate("/"); close(); },
+      onNavigate: () => { navigate(`/?client=${c.id}`); close(); },
     }));
 
     results.creditors.forEach((c) => flat.push({
       key: `creditor-${c.id}`,
       label: c.name,
       sublabel: `Creditor · ${c.category}`,
-      onNavigate: () => { navigate("/creditors"); close(); },
+      onNavigate: () => { navigate(`/creditors?creditor=${c.id}`); close(); },
     }));
 
     results.debts.forEach((d) => flat.push({
       key: `debt-${d.id}`,
       label: `${d.creditor.name} — ${d.client.firstName} ${d.client.lastName}`,
       sublabel: `Debt · $${d.balance.toLocaleString()} at ${d.interestRate}%`,
-      onNavigate: () => { navigate("/"); close(); },
+      onNavigate: () => { navigate(`/?client=${d.client.id}`); close(); },
     }));
 
     results.sessions.forEach((s) => flat.push({
       key: `session-${s.id}`,
       label: `${s.client.firstName} ${s.client.lastName} — ${formatDate(s.sessionDate)}`,
       sublabel: `Session · ${truncate(s.notes ?? s.goalsDiscussed, 60)}`,
-      onNavigate: () => { navigate("/"); close(); },
+      onNavigate: () => { navigate(`/?client=${s.client.id}`); close(); },
     }));
 
     return flat;
