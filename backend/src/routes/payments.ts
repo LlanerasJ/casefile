@@ -8,7 +8,9 @@ export const paymentsRouter = Router();
 function getStripe(): Stripe {
   const key = process.env.STRIPE_SECRET_KEY;
   if (!key) throw new Error("STRIPE_SECRET_KEY is not set in .env");
-  return new Stripe(key, { apiVersion: "2024-11-20.acacia" });
+  // Pin the API version the integration was written against (matches the
+  // installed stripe SDK's default). Bump this together with the SDK.
+  return new Stripe(key, { apiVersion: "2025-02-24.acacia" });
 }
 
 // GET /api/debts/:debtId/payments — list payment history for a debt
